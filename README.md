@@ -70,10 +70,9 @@ once on the target device, it is specific to its GPU and TensorRT version and is
 # export the model (host venv, see below) -> models/yolo26n.onnx, output [1, 300, 6]
 python3 scripts/export_yolo.py models/yolo26n.pt
 
-# Jetson: .onnx -> .engine with trtexec, prints latency and throughput
+# Jetson: .onnx -> .engine with trtexec, prints the mean inference time
 scripts/build_engine.sh models/yolo26n.onnx            # FP16 -> models/yolo26n.engine
 scripts/build_engine.sh models/yolo26n.onnx --fp32     # FP32 -> models/yolo26n.fp32.engine
-scripts/build_engine.sh models/yolo26n.engine          # benchmark an existing engine
 
 # live camera (Jetson: model_path:=<path>/yolo26n.engine)
 ros2 launch meldog_perception perception.launch.py debug_image:=true

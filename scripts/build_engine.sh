@@ -1,60 +1,24 @@
 #!/usr/bin/env bash
-# Builds a TensorRT engine from an .onnx model with trtexec and prints its speed.
-# Run it on the device that will use the engine (Jetson): engines are specific to
-# the GPU and the TensorRT version.
+# Builds a TensorRT engine from an .onnx model and prints its mean inference time.
+# Run it on the Jetson: an engine only works on the GPU and TensorRT version it was built with.
 #
-#   scripts/build_engine.sh models/yolo26n.onnx              # FP16 -> models/yolo26n.engine
-#   scripts/build_engine.sh models/yolo26n.onnx --fp32       # FP32 -> models/yolo26n.fp32.engine
-#   scripts/build_engine.sh models/yolo26n.engine            # only benchmark an existing engine
-#
-# Extra arguments go to trtexec, e.g. a batch range for a dynamic-batch OSNet:
-#   scripts/build_engine.sh models/osnet.onnx --minShapes=input:1x3x256x128 \
-#       --optShapes=input:4x3x256x128 --maxShapes=input:8x3x256x128
+#   scripts/build_engine.sh models/yolo26n.onnx          # FP16 -> models/yolo26n.engine
+#   scripts/build_engine.sh models/yolo26n.onnx --fp32   # FP32 -> models/yolo26n.fp32.engine
 set -euo pipefail
 
-TRTEXEC="${TRTEXEC:-/usr/src/tensorrt/bin/trtexec}"
-if ! command -v "$TRTEXEC" >/dev/null 2>&1; then
-    TRTEXEC="$(command -v trtexec || true)"
-fi
-if [[ -z "$TRTEXEC" ]]; then
-    echo "trtexec not found (JetPack: /usr/src/tensorrt/bin/trtexec). Set TRTEXEC=<path>." >&2
-    exit 1
-fi
-
-if [[ $# -lt 1 ]]; then
-    sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
-    exit 1
+onnx="$1"
+if [[ "${2:-}" == "--fp32" ]]; then
+    engine="${onnx%.onnx}.fp32.engine"
+    precision=""
+else
+    engine="${onnx%.onnx}.engine"
+    precision="--fp16"
 fi
 
-model="$1"
-shift
+echo "Building $engine (a few minutes)..."
+# shellcheck disable=SC2086
+output="$(/usr/src/tensorrt/bin/trtexec --onnx="$onnx" --saveEngine="$engine" $precision 2>&1)" \
+    || { echo "$output" | tail -n 20; exit 1; }
 
-log="$(mktemp)"
-trap 'rm -f "$log"' EXIT
-
-case "$model" in
-    *.onnx)
-        precision="--fp16"
-        engine="${model%.onnx}.engine"
-        if [[ "${1:-}" == "--fp32" ]]; then
-            precision=""
-            engine="${model%.onnx}.fp32.engine"
-            shift
-        fi
-        echo "Building $engine from $model (${precision:-fp32}), this takes a few minutes on the Jetson..."
-        # shellcheck disable=SC2086
-        "$TRTEXEC" --onnx="$model" --saveEngine="$engine" $precision "$@" >"$log" 2>&1 \
-            || { tail -n 30 "$log" >&2; exit 1; }
-        echo "Saved $engine"
-        ;;
-    *.engine)
-        "$TRTEXEC" --loadEngine="$model" "$@" >"$log" 2>&1 || { tail -n 30 "$log" >&2; exit 1; }
-        ;;
-    *)
-        echo "Expected an .onnx or .engine file, got $model" >&2
-        exit 1
-        ;;
-esac
-
-# Only the speed summary of trtexec's long output.
-grep -E "Throughput:|Latency:|GPU Compute Time:" "$log" | sed 's/^\[[^]]*\] \[I\] //'
+latency="$(echo "$output" | grep -oP '\[I\] Latency: .*?mean = \K[0-9.]+')"
+echo "$engine: $latency ms per image"
