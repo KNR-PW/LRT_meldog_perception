@@ -1,6 +1,7 @@
 #pragma once
 
 #include <deque>
+#include <optional>
 #include <vector>
 
 #include <rclcpp/rclcpp.hpp>
@@ -39,5 +40,9 @@ namespace meldog_perception {
         rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr _debugImagePub;
         // Callbacks run on one thread (single-threaded executor), so no locking.
         std::deque<sensor_msgs::msg::Image::ConstSharedPtr> _recentImages;
+
+        // Target person from target_identifier (ReID): ID of its track, empty while there is no target.
+        std::optional<int> _targetId;
+        rclcpp::Publisher<vision_msgs::msg::Detection2DArray>::SharedPtr _targetPub;
     };
 }

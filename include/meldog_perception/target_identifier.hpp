@@ -20,6 +20,8 @@ namespace meldog_perception {
 
         void reset();
 
+        bool isInitialized() { return !_targetEmbedding.empty(); }
+
     private:
 
         static void validateConfig(const TargetConfig& config);

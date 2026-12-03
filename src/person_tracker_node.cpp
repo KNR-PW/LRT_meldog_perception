@@ -1,5 +1,7 @@
 #include "meldog_perception/person_tracker_node.hpp"
 
+#include <algorithm>
+
 #include <cv_bridge/cv_bridge.h>
 #include <opencv2/imgproc.hpp>
 #include <rclcpp_components/register_node_macro.hpp>
@@ -50,6 +52,7 @@ namespace meldog_perception {
         const bool publishDebugImage = declare_parameter<bool>("publish_debug_image", false);
 
         _tracksPub = create_publisher<vision_msgs::msg::Detection2DArray>("tracks", 10);
+        _targetPub = create_publisher<vision_msgs::msg::Detection2DArray>("target", 10);
         _detectionsSub = create_subscription<vision_msgs::msg::Detection2DArray>("detections", 10,
             [this](vision_msgs::msg::Detection2DArray::ConstSharedPtr msg) { detectionsCallback(std::move(msg)); });
 
@@ -69,16 +72,51 @@ namespace meldog_perception {
     {
         std::vector<Detection> detections;
         detections.reserve(msg->detections.size());
-        for (const auto& detection : msg->detections) {
+        // Index of the detection target_identifier marked as the target in this frame (if any).
+        // detections keeps the order of msg->detections, so it is the same index for the tracker.
+        std::optional<std::size_t> targetDetection;
+        for (std::size_t i = 0; i < msg->detections.size(); ++i)
+        {
+            const auto& detection = msg->detections[i];
+
             detections.push_back(fromMessage(detection));
+
+            if (detection.id == "target") {
+                targetDetection = i;
+            }
         }
 
         const auto& tracks = _tracker.update(detections, toSeconds(msg->header.stamp));
+
+        // Every track remembers which detection it was matched to (detectionIndex), so the marked
+        // detection leads to its track. Its ID is stable, unlike the detection index, and becomes the target.
+        // Without a mark (ReID unsure this frame) the target stays on the same track.
+        if (targetDetection) {
+            const auto it = std::find_if(tracks.begin(), tracks.end(), [&targetDetection](const tracking::Track& track) {
+                return track.detectionIndex == static_cast<int>(*targetDetection);
+            });
+
+            // Not found: the detection started a new track, which the tracker confirms only in the next frame.
+            if (it != tracks.end() && _targetId != it->id) {
+                if (_targetId) {
+                    RCLCPP_INFO(get_logger(), "Target switched #%d -> #%d", *_targetId, it->id);
+                } else {
+                    RCLCPP_INFO(get_logger(), "Target acquired #%d", it->id);
+                }
+                _targetId = it->id;
+            }
+        }
 
         for (const auto& event : _tracker.events()) {
             const bool entered = event.type == tracking::TrackEvent::Type::Entered;
             RCLCPP_INFO(get_logger(), "Person %d %s (%zu visible, %zu lost)", event.id,
                         entered ? "entered" : "left", tracks.size(), _tracker.lostCount());
+
+            // Left = hidden longer than lost_timeout and removed; a shorter occlusion keeps the same ID.
+            if (!entered && _targetId == event.id) {
+                RCLCPP_INFO(get_logger(), "Target #%d lost", event.id);
+                _targetId.reset();
+            }
         }
 
         vision_msgs::msg::Detection2DArray array;
@@ -101,6 +139,18 @@ namespace meldog_perception {
             array.detections.push_back(std::move(out));
         }
         _tracksPub->publish(array);
+
+        // Target: one detection while its track is visible, empty while it is hidden or there is no target.
+        // array.detections was built from tracks in the same order, so index k matches.
+        vision_msgs::msg::Detection2DArray target;
+        target.header = msg->header;
+        for (std::size_t k = 0; k < tracks.size(); ++k) {
+            if (_targetId == tracks[k].id) {
+                target.detections.push_back(array.detections[k]);
+                break;
+            }
+        }
+        _targetPub->publish(target);
 
         if (_debugImagePub && _debugImagePub->get_subscription_count() > 0) {
             publishDebugImage(msg->header, tracks);

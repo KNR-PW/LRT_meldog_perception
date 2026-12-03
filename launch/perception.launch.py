@@ -41,6 +41,15 @@ def generate_launch_description():
         ],
     )
 
+    target_identifier = Node(
+        package="meldog_perception",
+        executable="target_identifier",
+        name="target_identifier",
+        output="screen",
+        parameters=[{"model_path": LaunchConfiguration("reid_model_path")}],
+        remappings=[("image", "/camera/camera/color/image_raw")],  # ReID crops come from this frame
+    )
+
     person_tracker = Node(
         package="meldog_perception",
         executable="person_tracker",
@@ -50,7 +59,10 @@ def generate_launch_description():
             PathJoinSubstitution([pkg_share, "config", "person_tracker.yaml"]),
             {"publish_debug_image": LaunchConfiguration("debug_image")},
         ],
-        remappings=[("image", "/camera/camera/color/image_raw")],  # only for the debug image
+        remappings=[
+            ("image", "/camera/camera/color/image_raw"),  # only for the debug image
+            ("detections", "detections/identified"),     # detections with the target marked by id
+        ],
     )
 
     return LaunchDescription([
@@ -70,11 +82,17 @@ def generate_launch_description():
             description="YOLO model: .onnx (ONNX Runtime) or .engine (TensorRT, scripts/build_engine.sh).",
         ),
         DeclareLaunchArgument(
+            "reid_model_path",
+            default_value=PathJoinSubstitution([pkg_share, "models", "osnet.onnx"]),
+            description="OSNet ReID model: .onnx (ONNX Runtime) or .engine (TensorRT, scripts/export_osnet.py).",
+        ),
+        DeclareLaunchArgument(
             "debug_image",
             default_value="false",
             description="Publish detections/image and tracks/image with drawn boxes.",
         ),
         realsense,
         person_detector,
+        target_identifier,
         person_tracker,
     ])

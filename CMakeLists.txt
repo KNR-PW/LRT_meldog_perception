@@ -131,27 +131,32 @@ rclcpp_components_register_node(person_tracker_component
   PLUGIN "meldog_perception::PersonTrackerNode"
   EXECUTABLE person_tracker)
 
-add_executable(camera_listener src/camera_listener.cpp)
-target_include_directories(camera_listener PRIVATE include)
-ament_target_dependencies(camera_listener rclcpp sensor_msgs)
+add_library(target_identifier_component SHARED src/target_identifier_node.cpp)
+target_link_libraries(target_identifier_component meldog_perception_core)
+ament_target_dependencies(target_identifier_component
+  rclcpp rclcpp_components sensor_msgs vision_msgs cv_bridge)
+rclcpp_components_register_node(target_identifier_component
+  PLUGIN "meldog_perception::TargetIdentifierNode"
+  EXECUTABLE target_identifier)
 
 # --- tools ----------------------------------------------------------------------
 add_executable(detect_image src/tools/detect_image.cpp)
 target_link_libraries(detect_image meldog_perception_core)
 
-install(TARGETS person_detector_component person_tracker_component
+install(TARGETS person_detector_component person_tracker_component target_identifier_component
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
   RUNTIME DESTINATION bin
 )
-install(TARGETS camera_listener detect_image
+install(TARGETS detect_image
   DESTINATION lib/${PROJECT_NAME}
 )
 install(DIRECTORY launch config
   DESTINATION share/${PROJECT_NAME}
 )
+# *.onnx.data: external weights of an .onnx model, must sit next to it
 install(DIRECTORY models/ DESTINATION share/${PROJECT_NAME}/models
-  FILES_MATCHING PATTERN "*.onnx" PATTERN "*.engine")
+  FILES_MATCHING PATTERN "*.onnx" PATTERN "*.onnx.data" PATTERN "*.engine")
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
